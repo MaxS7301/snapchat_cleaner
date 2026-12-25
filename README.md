@@ -1,5 +1,7 @@
 # Snap Cleaner V36
 
+> **Neu:** [Snap Cleaner V37 – Testversion](https://github.com/MaxS7301/snapchat_cleaner/releases/tag/v37) ist veröffentlicht. [V37-Anleitung, Datenexport (PC/Android), benötigte Dateien und Funktionsweise](https://github.com/MaxS7301/snapchat_cleaner/blob/v37-preview/README.md). V36 bleibt die bisherige stabile Version; V37 wird bis zur echten Windows-/Android-Abnahme nicht automatisch installiert.
+
 Windows x64. [Installer herunterladen](https://raw.githubusercontent.com/MaxS7301/snapchat_cleaner/main/SnapCleanerV36.exe)
 
 Die unsignierte EXE richtet auf dem Windows-Desktop den Ordner **Snap Cleaner** ein. Dort liegen Starter, Export, Fortschritt, Schutzliste und unter Programm die lokale Python-Umgebung und Updates. WinGet installiert Systemprogramme in ihren Standardordnern. Bei einem synchronisierten Desktop kann der Cloud-Dienst diese Daten übernehmen.
