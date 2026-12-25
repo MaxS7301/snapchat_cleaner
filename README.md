@@ -1,23 +1,48 @@
-# Snap Cleaner V36
+# Snap Cleaner V37 – Testversion (Windows x64)
 
-Windows x64. [Installer herunterladen](https://raw.githubusercontent.com/MaxS7301/snapchat_cleaner/main/SnapCleanerV36.exe)
+Unabhängige Windows-Anwendung zur lokalen Prüfung gesendeter Snapchat-Freundschaftsanfragen anhand eines eigenen Datenexports. **V37 ist noch nicht auf einem echten Windows-/Android-Gerät abgenommen.** Erst mit wenigen Testeinträgen prüfen. Kein offizielles Snapchat-Produkt.
 
-Die unsignierte EXE richtet auf dem Windows-Desktop den Ordner **Snap Cleaner** ein. Dort liegen Starter, Export, Fortschritt, Schutzliste und unter Programm die lokale Python-Umgebung und Updates. WinGet installiert Systemprogramme in ihren Standardordnern. Bei einem synchronisierten Desktop kann der Cloud-Dienst diese Daten übernehmen.
+## Installation & benötigte Dateien
 
-Beim ersten Start werden fehlende Daten aus dem Ordner der EXE kopiert. Falls friends.html fehlt, im Auswahldialog den aktuellen Export auswählen. Der Installer übernimmt dann auch vorhandene Fortschrittsdateien aus diesem Ordner. Eine fehlende erledigt.txt wird leer angelegt. Bestehende Dateien im Ziel bleiben erhalten.
+1. Die unsignierte EXE `SnapCleanerV37.exe` herunterladen. Quellen und SHA-256 stehen im Release. Windows/SmartScreen kann warnen; unbekannte Binärdateien nicht ungeprüft ausführen.
+2. EXE starten. Der Installer erstellt auf dem Desktop den Ordner **Snap Cleaner**. Bestehende Daten werden nicht überschrieben; Dateien aus dem Ordner der EXE werden übernommen, falls sie fehlen. Die Erstinstallation benötigt Internet, WinGet/App Installer und Windows PowerShell.
+3. Fehlende Komponenten werden über WinGet und PyPI bezogen: [scrcpy](https://github.com/Genymobile/scrcpy), [ADB](https://developer.android.com/tools/releases/platform-tools), [Python 3.12](https://www.python.org/downloads/), [Tesseract OCR](https://github.com/UB-Mannheim/tesseract/wiki) mit englischen Sprachdaten sowie Pillow, NumPy, PyAutoGUI, Pyperclip, PyGetWindow und PyScreeze.
+4. Android per USB anschließen, entsperren und USB-Debugging für den eigenen Computer bestätigen. scrcpy öffnet sich beim Start; falls nicht, im Hilfe-Tab erneut öffnen. Snapchat selbst in scrcpy öffnen.
+5. Über **Dateien > Friends.html importieren** den eigenen Export auswählen. Alte Fortschrittsdaten nur für dasselbe Snapchat-Konto verwenden.
+6. Zunächst einen Nutzer prüfen. Nach dem Start das scrcpy-Fenster innerhalb von fünf Sekunden fokussieren. Bei unklarer Identität stoppt die Software. Not-Aus: Maus in die linke obere Bildschirmecke bewegen.
 
-Die Schutzliste wird aus schutzliste.txt oder einer lokalen Installation von V33 bzw. V32 übernommen. Andernfalls die eigene schutzliste.txt auswählen. Pro Zeile einen geschützten Nutzernamen eintragen. Bei fehlender oder leerer Schutzliste stoppt die Verarbeitung. Fortschrittsdateien im gleichen Ordner behalten. Keine persönlichen Dateien in dieses öffentliche Repository hochladen.
+## Friends.html beziehen
 
-Für die erste Einrichtung werden Internet, Windows PowerShell und WinGet benötigt. Fehlende Komponenten wie PowerShell 7, Python 3.12, Tesseract mit Englisch, scrcpy und ADB werden eingerichtet. Windows kann eine Bestätigung verlangen. Das Android-Gerät muss per ADB erreichbar sein. Snap Cleaner öffnet scrcpy automatisch und stellt ein minimiertes Fenster wieder her. Fehlt die Verbindung, kann der Start erneut versucht werden. Snapchat in scrcpy öffnen und den aktuellen Export überprüfen. Der automatische Lauf kann Kontakte entfernen. Ein veralteter Export oder OCR-Fehler kann zu falschen Aktionen führen.
+- **PC:** [Snapchat-Datenportal](https://accounts.snapchat.com/) öffnen, anmelden, „Meine Daten“ auswählen, Freundesdaten anfordern und das ZIP nach Erhalt herunterladen und entpacken. Die Datei Friends.html liegt im HTML-Export.
+- **Android:** Snapchat > Profil > Einstellungen > Meine Daten; ggf. im Browser anmelden. Freundesdatenexport anfordern, ZIP herunterladen und entpacken. Menübezeichnungen können je nach Version abweichen.
+
+Falls ein Export abweichende oder unvollständige Schutzabschnitte enthält, stoppt die Verarbeitung. Keine persönlichen Exportdateien in dieses öffentliche Repository laden.
+
+## Lokale Arbeitsweise
+
+Der Export liefert die Warteschlange und die geschützten Nutzer. Tesseract liest sichtbare Nutzernamen und Menütexte; die Anwendung prüft exakte Nutzernamen und protokolliert nur bestätigte Vorgänge. Ein unklarer Dialog oder abweichender Fensterzustand löst einen Sicherheitsstopp aus. Keine Aktion auf Basis bloß ähnlicher Anzeigenamen. Die Software benutzt keinen privaten Snapchat-API-Zugriff.
+
+- `erledigt.txt`: bestätigte Vorgänge.
+- `nachpruefen.txt`: unklare Vorgänge, separat erneut prüfen.
+- `schutzliste.txt`: zusätzliche eigene Nutzernamen, die niemals bearbeitet werden.
+- `in_pruefung.txt`: nur vorhanden, wenn eine Aktion noch nicht bestätigt ist.
+- `debug_snap.log`: lokale Diagnose; kann Nutzernamen enthalten.
+- `friends.html`: eigener Datenexport. Ein synchronisierter Desktop kann Dateien in die Cloud kopieren.
+
+15 Sekunden Mindestabstand pro Nutzer. Pause/Weitermachen; automatische feste Sicherheitsunterbrechung nach 60 Minuten mit 15 Minuten Dauer, lokal persistent. Bei einer Bildschirmänderung oder manueller Eingabe wird nicht blind weitergeklickt. Kein Schutz vor Kontosperrungen.
 
 ## Updates
 
-Standardquelle ab V35 und manuelle Adresse für V33
+Die Update-Checkbox bestimmt, ob beim Start auf stabile GitHub-Releases geprüft wird. [Releases](https://github.com/MaxS7301/snapchat_cleaner/releases). Nur neuere stabile Releases mit `latest.json` und `SnapCleanerV<Version>.exe` werden berücksichtigt. SHA-256 und Dateiformat werden überprüft (kein Ersatz für eine digitale Signatur). Die alte EXE im Installationsordner wird erst nach Rückmeldung der neuen Oberfläche gelöscht, wenn Windows die Datei freigibt. Vorabversionen werden nicht automatisch installiert.
 
-`https://raw.githubusercontent.com/MaxS7301/snapchat_cleaner/main/`
+## VIP
 
-Die Option „Updatequelle einrichten“ erlaubt einen anderen HTTPS-Ordner. Ein leerer Eintrag wählt den lokalen Update-Ordner. Die EXE bleibt der Starter. Updates liegen unter Programm/Updatesystem. Schreibzugriff auf die Updatequelle erlaubt das Ausführen von Programmen auf den verbundenen PCs. Die SHA-256-Prüfung prüft die Dateiintegrität und ersetzt keine Signatur.
+Eine zufällige lokale Geräte-ID und die Lizenz werden serverseitig geprüft. Der Lizenzschlüssel wird lokal mit Windows-Datenschutz gespeichert. Bei bestätigter Sperrung fällt die App auf FREE zurück und setzt VIP-Themes zurück. Regeln: Überprüfung beim Start und alle fünf Minuten, bei vorübergehendem Ausfall maximal 24 Stunden seit der letzten erfolgreichen Prüfung. Backups und CSV-Export sind VIP-Funktionen. Die separate Administratoranwendung wird nicht öffentlich verteilt. Die Lizenzprüfung übermittelt Lizenzschlüssel und Geräte-ID an den Lizenzdienst, nicht den Freundesexport.
 
-## Erstellen
+## Nutzungshinweis
 
-Unter Linux mit x86-64-GCC, GNU ld mit i386pep und Python 3 im Verzeichnis src arbeiten. Für neue Versionen die Versionsnummer in app.py, setup.ps1, pack.sh, updater.py und die Testfälle anpassen. Mit `bash pack.sh` bauen, mit `python test_update.py` prüfen und mit `python publish.py ../SnapCleanerV36.exe` die Versionsdatei zur passenden EXE erzeugen. Versionsdatei und EXE zusammen im Hauptverzeichnis veröffentlichen.
+Die Nutzung der Software erfolgt freiwillig, auf eigene Verantwortung und auf eigenes Risiko. Die automatisierte Nutzung von Snapchat kann gegen die Nutzungsbedingungen von Snapchat verstoßen und zu vorübergehenden oder dauerhaften Account-Sperrungen führen. Der Softwareentwickler übernimmt keine Garantie für den Fortbestand des Snapchat-Kontos. Snap Cleaner ist ein unabhängiges Programm und steht in keiner offiziellen Verbindung zu Snap Inc.
+
+## Build / Tests
+
+Linux: x86-64-GCC, GNU ld mit i386pep, Python 3; im Ordner src `bash pack.sh`. Offline-Regressionsprüfungen: `python test_update.py`. V37 ist noch nicht auf echtem Windows/Snapchat getestet; eine Sicherheits- oder Rechtsgarantie wird nicht gegeben.

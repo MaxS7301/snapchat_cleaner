@@ -1,0 +1,31 @@
+name: V37 preview release
+on:
+  push:
+    branches: [v37-preview]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  verify-and-release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python src/test_update.py
+      - run: |
+          python - <<'PY'
+          import hashlib,json
+          from pathlib import Path
+          m=json.loads(Path('latest.json').read_text())
+          p=Path('SnapCleanerV37.exe')
+          assert m['version']==37
+          assert hashlib.sha256(p.read_bytes()).hexdigest()==m['sha256']
+          PY
+      - name: Publish explicitly marked preview
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view v37 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "v37 already exists; not overwriting release."
+            exit 0
+          fi
+          gh release create v37 SnapCleanerV37.exe latest.json --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "Snap Cleaner V37 – Testversion" --notes "Windows-x64-Testversion. Offline-Regressionsprüfungen bestanden; echte Windows-/Snapchat-Abnahme steht aus. Wird nicht automatisch installiert."

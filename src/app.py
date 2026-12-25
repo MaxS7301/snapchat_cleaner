@@ -1,4 +1,4 @@
-"""Snap Cleaner V36 – lokal, mit eindeutiger OCR-Prüfung und Sicherheitsstopp."""
+"""Snap Cleaner V37 – lokal, mit eindeutiger OCR-Prüfung und Sicherheitsstopp."""
 import argparse
 import base64
 import csv
@@ -24,8 +24,8 @@ def local_list():
     if not path.is_file():
         raise ValueError("schutzliste.txt fehlt neben der EXE. Bitte lokale Schutzliste wiederherstellen.")
     names=[line.strip() for line in path.read_text(encoding="utf-8-sig").splitlines() if line.strip()]
-    if not names or any(not re.fullmatch(r"[a-zA-Z0-9._-]+",n) for n in names):
-        raise ValueError("Schutzliste leer oder ungültig. Bitte einen Nutzernamen pro Zeile eintragen.")
+    if any(not re.fullmatch(r"[a-zA-Z0-9._-]+",n) for n in names):
+        raise ValueError("Schutzliste ungültig. Bitte einen Nutzernamen pro Zeile eintragen.")
     return names
 
 class Rows(HTMLParser):
@@ -186,8 +186,6 @@ def analyse(image, target, exe):
     ends = [box[1] for s, box in lines if box[1] > start and norm(s) in
             {"orte", "places", "beliebteaccounts", "popularaccounts", "topergebnisse",
              "topresults", "konntestdukennen", "könntestdukennen", "stories", "spotlight"}]
-    if section=="Top-Ergebnisse" and not ends:
-        raise Stop("Unklare Grenze des Abschnitts Top-Ergebnisse.")
     end = min(ends) if ends else h
     if end - start < 15:
         return "NICHT EINDEUTIG: Suchbereich ist zu klein.", lines
@@ -241,7 +239,7 @@ def load_queue():
     ordered = names[last+1:] + names[:last+1]
     held={n.casefold() for n in reviews()+load_done(PENDING)}
     pending = [n for n in ordered if n.casefold() not in protected | completed | held]
-    return pending, names[last] if last >= 0 else "—", len(names), len(completed & set(positions)), len(protected)
+    return pending, names[last] if last >= 0 else "—", len(names), len((completed-protected) & set(positions)), len(protected & set(positions))
 
 def exact_line(lines, label):
     matches = [box for text, box in lines if norm(text) == norm(label)]
@@ -330,7 +328,7 @@ def scan_section(image,target,exe,section,start,end):
                    and b[3]<=row[1]+2
                    and b[3]-b[1]>=max(6,(row[3]-row[1])*.8)
                    for t,b in passes if t.strip())
-    matches=[b for text,b in passes if text.strip()==target
+    matches=[b for text,b in passes if user_norm(text)==user_norm(target)
              and is_username_row(b)]
     if not matches:
         # Unabhängige Ausschnitte der zweiten Zeile bei verschobenen Fensterrändern.
@@ -345,7 +343,7 @@ def scan_section(image,target,exe,section,start,end):
                 for text,box in ocr_lines(tile,7,exe,4):
                     absolute=(box[0]+x0,box[1]+start+y0,box[2]+x0,box[3]+start+y0)
                     passes.append((text,absolute))
-        matches=[b for text,b in passes if text.strip()==target and is_username_row(b)]
+        matches=[b for text,b in passes if user_norm(text)==user_norm(target) and is_username_row(b)]
         if not matches:
             logging.info("Kein Treffer für %s in %s, OCR-Zeilen: %r",target,section,
                          list(dict.fromkeys((t,b[1]) for t,b in passes if b[1]<start+w*.65))[:18])
@@ -359,6 +357,7 @@ def scan_section(image,target,exe,section,start,end):
         else: groups.append([box])
     if len(groups)!=1:
         raise Stop("Nutzername mehrfach unter "+section+": "+target)
+    if len(groups[0])<2: raise NoTarget("Nutzername nur einmal erkannt.")
     row=groups[0][0]
     # Der Adden-Button steht rechts in derselben Karte; nur ein eindeutig gelesener
     # Button zählt, nie ein gelber Pixel oder ein fremdes Top-Ergebnis.
@@ -556,7 +555,7 @@ def profile_identity(image,ls,target,exe=None):
     bandrow=np.flatnonzero(mask[int(bands[0][len(bands[0])//2])])
     w=round((int(bandrow[-1])-x0+1)/.78)
     # Die vollständige Nutzerzeile muss bei der Followerzahl stehen.
-    pattern=re.compile(r"([a-zA-Z0-9._-]+)\s+(?:[·•.\-–:|,]\s*)?\d[\d., ]*\s+Follow(?:er|ers)?",re.I)
+    pattern=re.compile(r"([a-zA-Z0-9._-]+)\s+(?:[·•.\-–:|,]\s*)?\d[\d., ]*\s+(?:(?:Tsd\.?|Mio\.?|[KM])\s+)?Follow(?:er|ers)?",re.I)
     reads=[]
     def record(text):
         text=" ".join(text.split())
@@ -676,7 +675,7 @@ def removal_menu_point(image, lines, exe):
                 out.append((x,y))
         return out
     remove=positions("freund entfernen")
-    report=positions("melden")
+    report=positions("melden") + positions("account melden")
     block=positions("blockieren")
     logging.info("Menüprüfung: Entfernen=%s Melden=%s Blockieren=%s",remove,report,block)
     if len(remove)!=1 or len(report)!=1: return None
@@ -729,14 +728,40 @@ def menu_after_hold(desktop,target):
             return None,frame,lines
     raise Stop("Menü nicht eindeutig erkannt. Weder ein stabiler Verwaltungseintrag noch ein bestätigtes öffentliches Profil war sichtbar.")
 
+class PauseControl:
+    def __init__(self):
+        import threading
+        self.requested=threading.Event()
+        self.ready=threading.Event()
+        self.ready.set()
+        self.generation=0
+
+    def pause(self):
+        self.ready.clear()
+        self.requested.set()
+
+    def resume(self):
+        self.generation+=1
+        self.requested.clear()
+        self.ready.set()
+
+    def checkpoint(self,seen,manual=False):
+        if manual and seen==self.generation and not self.requested.wait(3):
+            raise Stop("Manuelle Eingabe erkannt. Lauf gestoppt.")
+        self.ready.wait()
+        return self.generation
+
 class Desktop:
-    def __init__(self, exe):
+    def __init__(self, exe,control=None):
+        self.control=control or PauseControl()
+        self.generation=self.control.generation
+        self.snapshot=None
         import pyautogui as pag
         self.pag=pag
         self.exe=exe
         pag.FAILSAFE=True
         active=pag.getActiveWindow()
-        if not active or not active.title or "snap cleaner" in active.title.casefold():
+        if not active or not active.title or not is_scrcpy_window(active):
             raise Stop("Kein aktives scrcpy-Fenster.")
         self.win=active
         self.last_mouse=pag.position()
@@ -747,14 +772,31 @@ class Desktop:
             raise Stop("Das Fenster muss vollständig auf dem Hauptbildschirm sichtbar sein.")
     def guard(self):
         self.pag.failSafeCheck()
-        active=self.pag.getActiveWindow()
-        if active is None or getattr(active,"_hWnd",active) != getattr(self.win,"_hWnd",self.win) or (active.left,active.top,active.width,active.height)!=self.rect:
-            raise Stop("Das aktive Fenster wurde gewechselt oder verschoben.")
-        if self.pag.position() != self.last_mouse:
-            raise Stop("Manuelle Mausbewegung erkannt. Lauf angehalten.")
+        def valid():
+            active=self.pag.getActiveWindow()
+            return (active is not None and getattr(active,"_hWnd",active)==getattr(self.win,"_hWnd",self.win)
+                    and (active.left,active.top,active.width,active.height)==self.rect)
+        manual=not valid() or self.pag.position()!=self.last_mouse
+        generation=self.control.checkpoint(self.generation,manual)
+        self.pag.failSafeCheck()
+        if not valid():
+            raise Stop("Bitte das ursprüngliche scrcpy-Fenster unverändert aktivieren.")
+        if generation!=self.generation:
+            self.generation=generation
+            self.last_mouse=self.pag.position()
+            if self.snapshot is not None:
+                from PIL import ImageChops
+                now=self.pag.screenshot(region=self.rect).convert("RGB")
+                box=(0,round(now.height*.09),now.width,round(now.height*.94))
+                change=ImageChops.difference(now.crop(box),self.snapshot.crop(box)).convert("L")
+                if sum(change.histogram()[32:])>now.width*now.height*.005:
+                    raise Stop("Bildschirm während der Pause verändert. Bitte den Lauf neu starten.")
+        elif self.pag.position()!=self.last_mouse:
+            raise Stop("Manuelle Mausbewegung erkannt.")
     def read(self):
         self.guard()
         image=self.pag.screenshot(region=self.rect).convert("RGB")
+        self.snapshot=image
         ls=ocr_lines(image,11,self.exe)
         logging.info("OCR Fenster %sx%s: %s", *image.size, ls[:100])
         check_warning(ls)
@@ -765,8 +807,14 @@ class Desktop:
         l,t,w,h=self.rect
         if not 0<=x<w or not 0<=y<h:
             raise Stop("Klickpunkt liegt außerhalb des Fensters.")
-        self.pag.moveTo(l+x,t+y)
+        self.pag.moveTo(l+x,t+y,_pause=False)
         self.last_mouse=self.pag.position()
+        self.guard()
+        if self.pag.position()!=(l+x,t+y):
+            self.pag.moveTo(l+x,t+y,_pause=False)
+            self.last_mouse=self.pag.position()
+        if self.last_mouse!=(l+x,t+y):
+            raise Stop("Klickposition verändert.")
         if hold:
             self.pag.mouseDown()
             try: time.sleep(1.0) # Android-Langdruck, keine Tarnung
@@ -787,6 +835,7 @@ class Desktop:
         self.guard()
         pyperclip.copy(target)
         self.pag.hotkey("ctrl","a")
+        self.guard()
         self.pag.hotkey("ctrl","v")
         time.sleep(2.0) # feste Wartezeit für das Laden der Oberfläche
     def back(self):
@@ -846,8 +895,8 @@ class Desktop:
             return "REVIEW"
         return "Adden nach Profilwechsel bestätigt" if add else "REVIEW"
 
-    def remove_one(self,target):
-        if target in reviews() or PENDING.exists(): raise Stop("Offener Prüfvermerk.")
+    def remove_one(self,target,retry=False):
+        if (target in reviews() and not retry) or PENDING.exists(): raise Stop("Offener Prüfvermerk.")
         require_export_target(target)
         self.search(target)
         image,ls=self.read()
@@ -923,29 +972,70 @@ def manual(name):
     mark_confirmed(name)
     logging.info("Manuell als entfernt bestätigt: %s",name)
 
-def run(count,progress=lambda *args:None):
+def is_scrcpy_window(win):
+    if os.name!="nt": return False
+    import ctypes
+    from ctypes import wintypes
+    pid=wintypes.DWORD()
+    ctypes.windll.user32.GetWindowThreadProcessId(wintypes.HWND(int(win._hWnd)),ctypes.byref(pid))
+    ctypes.windll.kernel32.OpenProcess.restype=wintypes.HANDLE
+    ctypes.windll.kernel32.OpenProcess.argtypes=[wintypes.DWORD,wintypes.BOOL,wintypes.DWORD]
+    ctypes.windll.kernel32.QueryFullProcessImageNameW.argtypes=[wintypes.HANDLE,wintypes.DWORD,wintypes.LPWSTR,ctypes.POINTER(wintypes.DWORD)]
+    ctypes.windll.kernel32.CloseHandle.argtypes=[wintypes.HANDLE]
+    handle=ctypes.windll.kernel32.OpenProcess(0x1000,False,pid.value)
+    if not handle: return False
+    try:
+        buf=ctypes.create_unicode_buffer(32768); size=wintypes.DWORD(len(buf))
+        if not ctypes.windll.kernel32.QueryFullProcessImageNameW(handle,0,buf,ctypes.byref(size)): return False
+        return Path(buf.value).name.casefold()=="scrcpy.exe"
+    finally: ctypes.windll.kernel32.CloseHandle(handle)
+
+def review_queue():
+    names={n.casefold():n for n in load_names(FRIENDS)}
+    protected=collect_protected(FRIENDS)
+    return list(dict.fromkeys(names[n.casefold()] for n in reviews() if n.casefold() in names and n.casefold() not in protected))
+
+def save_review(name):
+    if name.casefold() not in {n.casefold() for n in reviews()}:
+        with REVIEW.open("a",encoding="utf-8") as f:
+            f.write(name+"\n"); f.flush(); os.fsync(f.fileno())
+
+def clean_review():
+    path=REVIEW.with_suffix(".tmp")
+    path.write_text("".join(n+"\n" for n in reviews()),encoding="utf-8")
+    os.replace(path,REVIEW)
+
+def run(count,progress=lambda *args:None,control=None,retry=False):
     recover()
     queue,last,total,done,_=load_queue()
+    if retry: queue=review_queue()
     progress(total,done,len(queue),last,queue[0] if queue else "—")
     if not queue: return "Keine weiteren Nutzer in der Warteschlange."
-    desktop=Desktop(engine())
+    desktop=Desktop(engine(),control)
     completed=0
     skipped=[]
     saved=0
     held=0
     for idx,target in enumerate(queue[:max(0,count-completed)]):
+        enforce_rest(control)
+        desktop.guard()
+        started=time.monotonic()
         logging.info("Bearbeitung: %s",target)
-        result=desktop.remove_one(target)
+        result=desktop.remove_one(target,retry)
+        time.sleep(max(0,15-(time.monotonic()-started)))
         if result=="REVIEW":
             recover()
+            save_review(target)
             held+=1
             progress(total,done+saved,len(queue)-saved-held,last,queue[idx+1] if idx+1<len(queue) else "—")
             continue
         if result is None:
+            save_review(target)
             skipped.append(target)
             progress(total,done+saved,len(queue)-saved-held,last,queue[idx+1] if idx+1<len(queue) else skipped[0])
             continue
         mark_confirmed(target)
+        clean_review()
         if PENDING.exists():
             PENDING.unlink()
         completed+=1
@@ -958,126 +1048,363 @@ def run(count,progress=lambda *args:None):
             ("\nWeiterhin offen: "+", ".join(skipped[:4]) if skipped else ""))
 
 
+"""Public client settings only; no administrator or service credentials."""
+import json, time, uuid, urllib.request, urllib.error, tempfile
+PROJECT = "https://iijnsoghgihcirzipxdv.supabase.co"
+PUBLISHABLE = "sb_publishable_mwzx9VBX4Wi9s5OHpcxTFw_--sOaJ0-"
+def request_json(path, body=None, token=None):
+    headers={"apikey":PUBLISHABLE,"Accept":"application/json","Content-Type":"application/json"}
+    if token: headers["Authorization"]="Bearer "+token
+    req=urllib.request.Request(PROJECT+path, data=None if body is None else json.dumps(body).encode(),headers=headers)
+    try:
+        with urllib.request.urlopen(req,timeout=15) as result:
+            return json.loads(result.read(2*1024*1024))
+    except urllib.error.HTTPError as e:
+        try: data=json.loads(e.read(4096))
+        except Exception: data={}
+        msg=data.get("message") or data.get("msg") or data.get("error_description") or "HTTP "+str(e.code)
+        raise ApiError(e.code,str(msg)) from None
+class ApiError(Exception):
+    def __init__(self,status,message):
+        self.status=status
+        super().__init__(message)
+def write_json(path,data):
+    with tempfile.NamedTemporaryFile(mode="w",encoding="utf-8",dir=path.parent,delete=False) as f:
+        json.dump(data,f); name=f.name
+        f.flush(); os.fsync(f.fileno())
+    try: os.replace(name,path)
+    finally: Path(name).unlink(missing_ok=True)
+def read_json(path,default):
+    try: return json.loads(path.read_text("utf-8"))
+    except (OSError,ValueError): return default
+def local_device():
+    folder=Path(os.environ.get("LOCALAPPDATA",str(BASE)))/"SnapCleaner"
+    folder.mkdir(parents=True,exist_ok=True)
+    file=folder/"device.json"
+    d=read_json(file,{})
+    try: return str(uuid.UUID(d["device_id"]))
+    except (ValueError,TypeError,KeyError):
+        key=str(uuid.uuid4()); write_json(file,{"device_id":key}); return key
+def dpapi(value,protect=True):
+    # DPAPI user's Windows account; license key never saved in plaintext.
+    import ctypes
+    from ctypes import wintypes
+    class Blob(ctypes.Structure):
+        _fields_=[("cbData",wintypes.DWORD),("pbData",ctypes.POINTER(ctypes.c_ubyte))]
+    raw=value.encode("utf-8") if protect else base64.b64decode(value)
+    buf=(ctypes.c_ubyte*len(raw)).from_buffer_copy(raw); src=Blob(len(raw),buf); out=Blob()
+    crypt=ctypes.windll.crypt32
+    fn=crypt.CryptProtectData if protect else crypt.CryptUnprotectData
+    if not fn(ctypes.byref(src),None,None,None,None,1,ctypes.byref(out)):
+        raise OSError("Windows-Datenschutz fehlgeschlagen.")
+    try: data=ctypes.string_at(out.pbData,out.cbData)
+    finally: ctypes.windll.kernel32.LocalFree(out.pbData)
+    return base64.b64encode(data).decode() if protect else data.decode()
+class License:
+    def __init__(self):
+        self.path=BASE/"lizenz.json"
+        self.device=local_device()
+        self.vip=False
+        self.message="FREE – keine Lizenz aktiviert"
+    def update(self,new=None):
+        data=read_json(self.path,{})
+        try: key=new or (dpapi(data["key"],False) if data.get("key") else "")
+        except Exception: key=""
+        if not key:
+            self.vip=False; self.message="FREE – keine Lizenz aktiviert"; return
+        if not re.fullmatch(r"SNAP-VIP-[A-F0-9]{64}",key):
+            self.vip=False; self.message="FREE – ungültiges Lizenzformat"; return
+        try:
+            result=request_json("/functions/v1/snap-license",{"action":"activate" if new else "check","license_key":key,"device_id":self.device})
+        except (OSError,ValueError,ApiError) as exc:
+            temporary=not isinstance(exc,ApiError) or exc.status==429 or exc.status>=500
+            if temporary and not new and 0<=time.time()-data.get("verified",0)<=86400:
+                self.vip=True; self.message="VIP – zuletzt bestätigt (offline, max. 24 h)"
+            elif not new:
+                self.vip=False; self.message="FREE – Lizenzprüfung nicht möglich oder abgelehnt"
+            else: self.message="Aktivierung fehlgeschlagen: "+str(exc)
+            return
+        if result.get("success") is True and str(result.get("edition","")).upper()=="VIP" and str(result.get("status","active")).lower()=="active":
+            write_json(self.path,{"key":dpapi(key),"verified":time.time()})
+            self.vip=True; self.message="VIP – aktiv"
+        elif not new:
+            if data: write_json(self.path,{"key":data.get("key",""),"verified":0})
+            self.vip=False; self.message="FREE – Lizenz gesperrt, ungültig oder anderes Gerät ("+str(result.get("status","abgelehnt"))+")"
+        else: self.message="Aktivierung abgelehnt: "+str(result.get("status","ungültig"))
+
+
+def break_path():
+    root=Path(os.environ.get("LOCALAPPDATA",str(BASE)))/"SnapCleaner"
+    root.mkdir(exist_ok=True,parents=True)
+    return root/"arbeitszeit.json"
+
+def rest_remaining(now=None):
+    now=time.time() if now is None else now
+    d=read_json(break_path(),{})
+    return max(0,int(d.get("until",0)-now+.99))
+
+def enforce_rest(control):
+    # Persistent conservative safety timeout; fixed, not randomized.
+    path=break_path(); now=time.time(); d=read_json(path,{})
+    if d.get("until",0)>now:
+        while rest_remaining(): time.sleep(min(2,rest_remaining()))
+        now=time.time(); d={"started":now,"until":0}
+    if d.get("until",0):
+        d={"started":now,"until":0}
+    elif not d.get("started") or d["started"]>now:
+        d={"started":now,"until":0}
+    if now-d["started"]>=3600:
+        write_json(path,{"started":now,"until":now+900})
+        while rest_remaining(): time.sleep(min(2,rest_remaining()))
+        d={"started":time.time(),"until":0}
+    write_json(path,d)
+
+
 def gui():
     import tkinter as tk
-    from tkinter import messagebox
-    root=tk.Tk()
-    root.title("Snap Cleaner V36")
-    import threading, queue as messaging
-    from tkinter import ttk
-    events=messaging.Queue()
-    root.geometry("610x640")
-    busy=False
-    def close():
-        if busy:
-            root.bell()
-            return
-        root.destroy()
-    root.protocol("WM_DELETE_WINDOW",close)
-    tk.Label(root,text="Snap Cleaner V36",font=("Segoe UI",18,"bold")).pack(pady=12)
-    tk.Label(root,text=os.getenv("SC_STATUS",""),wraplength=550).pack()
-    def configure_updates():
-        from tkinter import simpledialog
-        folder=BASE/"Programm"/"Updatesystem"
-        cfg=folder/"quelle.txt"
-        url=simpledialog.askstring("Updatequelle","HTTPS-Ordner eines vertrauenswürdigen Herausgebers.\nDie Quelle darf automatisch Programme auf diesem PC ausführen.\nLeer lassen für den lokalen Update-Ordner.",initialvalue=cfg.read_text("utf-8-sig").strip() if cfg.exists() else "https://raw.githubusercontent.com/MaxS7301/snapchat_cleaner/main/",parent=root)
-        if url is None: return
-        url=url.strip()
-        if url:
-            if not url.startswith("https://"):
-                messagebox.showerror("Updatequelle","Bitte eine HTTPS-Adresse eingeben.")
-                return
-            if not messagebox.askyesno("Updatequelle",f"Automatische Installation von {url} wirklich erlauben?",default="no"): return
-            cfg.write_text(url,encoding="utf-8")
-            messagebox.showinfo("Updatequelle","Wird beim nächsten Start geprüft.")
-        else:
-            cfg.write_text("",encoding="utf-8")
-            os.startfile(str(folder/"Updates"))
-    tk.Button(root,text="Updatequelle einrichten",command=configure_updates).pack()
-    status=tk.StringVar()
-    bar=ttk.Progressbar(root,length=440)
-    def display(total,done,remaining,last,nxt):
-        status.set(f"Zur Prüfung: {len(reviews())}\nGesamt: {total}  |  Bearbeitet: {done}  |  Offen: {remaining}\n"
-                   f"Letzter Eintrag: {last}\nNächster Nutzer: {nxt}")
-        bar.configure(maximum=max(1,done+remaining),value=done)
+    from tkinter import messagebox, filedialog, simpledialog, ttk
+    import threading, queue as messaging, webbrowser
+    from datetime import datetime
+    BASE.mkdir(parents=True,exist_ok=True)
+    for f in (DONE,REVIEW,BASE/"schutzliste.txt",LOG): f.touch(exist_ok=True)
+    root=tk.Tk(); root.title("Snap Cleaner V37"); root.geometry("850x720"); root.minsize(720,650)
+    root.configure(bg="#17191d")
+    bg="#17191d"; panel="#26292f"; fg="#f0f1f3"; yellow="#ffe600"
+    style=ttk.Style(root); style.theme_use("clam")
+    def theme(vip_theme=False):
+        accent="#7de2d1" if vip_theme else yellow
+        style.configure(".",background=bg,foreground=fg,fieldbackground=panel,font=("Segoe UI",10))
+        style.configure("TFrame",background=bg); style.configure("TLabel",background=bg,foreground=fg)
+        style.configure("TButton",background=panel,foreground=fg,padding=7)
+        style.map("TButton",background=[("active","#42474d")],foreground=[("disabled","#92949a")])
+        style.configure("Accent.TButton",background=accent,foreground="#17191d",font=("Segoe UI",10,"bold"))
+        style.map("Accent.TButton",background=[("active","#d2c319")])
+        style.configure("TNotebook",background=bg,borderwidth=0); style.configure("TNotebook.Tab",padding=(13,9),background=panel)
+        style.map("TNotebook.Tab",foreground=[("selected",accent)],background=[("selected",bg)])
+        style.configure("Horizontal.TProgressbar",background=accent,troughcolor=panel)
+    theme()
+    events=messaging.Queue(); busy=False; mode_retry=False; checking=False; ready=False
+    control=PauseControl(); lic=License()
+    legal="""Die Nutzung der Software erfolgt freiwillig, auf eigene Verantwortung und auf eigenes Risiko. Die automatisierte Nutzung von Snapchat kann gegen die Nutzungsbedingungen von Snapchat verstoßen und zu vorübergehenden oder dauerhaften Account-Sperrungen führen. Der Softwareentwickler übernimmt keine Garantie für den Fortbestand des Snapchat-Kontos. Snap Cleaner ist ein unabhängiges Programm und steht in keiner offiziellen Verbindung zu Snap Inc."""
+    header=ttk.Frame(root,padding=(24,20,24,7)); header.pack(fill="x")
+    ttk.Label(header,text="SNAP CLEANER",font=("Segoe UI",23,"bold")).pack(side="left")
+    ttk.Label(header,text="V37",foreground=yellow,font=("Segoe UI",12,"bold")).pack(side="left",padx=10)
+    badge=tk.StringVar(value="FREE"); ttk.Label(header,textvariable=badge,foreground=yellow,font=("Segoe UI",12,"bold")).pack(side="right")
+    tabs=ttk.Notebook(root); tabs.pack(fill="both",expand=True,padx=22,pady=8)
+    def tab(name):
+        frame=ttk.Frame(tabs,padding=16); tabs.add(frame,text=name); return frame
+    overview=tab("Übersicht"); files=tab("Dateien"); settings=tab("Einstellungen"); vip=tab("VIP"); help_tab=tab("Hilfe")
+    notice=tk.StringVar(value=os.getenv("SC_STATUS","Bereit")); ttk.Label(root,textvariable=notice,wraplength=790,padding=(24,8)).pack(fill="x")
+    metrics=ttk.Frame(overview); metrics.pack(fill="x")
+    counters={}
+    for col,name in enumerate(("Gesamt","Bearbeitet","Offen","Zur Prüfung","Geschützt")):
+        metrics.columnconfigure(col,weight=1)
+        card=tk.Frame(metrics,bg=panel,padx=12,pady=14); card.grid(row=0,column=col,padx=3,sticky="nsew")
+        tk.Label(card,text=name,bg=panel,fg="#afb4bd",font=("Segoe UI",10)).pack(anchor="w")
+        var=tk.StringVar(value="—"); counters[name]=var
+        tk.Label(card,textvariable=var,bg=panel,fg=fg,font=("Segoe UI",22,"bold")).pack(anchor="w")
+    bar=ttk.Progressbar(overview); bar.pack(fill="x",pady=14)
+    status=tk.StringVar(value=""); ttk.Label(overview,textvariable=status,wraplength=730,justify="left").pack(anchor="w")
+    ttk.Label(overview,text="Anzahl zu prüfender Nutzer",font=("Segoe UI",11,"bold")).pack(anchor="w",pady=(18,5))
+    amount=tk.StringVar(value="1"); ttk.Entry(overview,textvariable=amount,width=12).pack(anchor="w")
+    ttk.Label(overview,text="Nach Start 5 Sekunden: scrcpy fokussieren. Not-Aus: Maus in die obere linke Ecke.",wraplength=700).pack(anchor="w",pady=12)
+    buttons=ttk.Frame(overview); buttons.pack(fill="x",pady=8)
+    def display(total,done,remaining,last,nxt,protected=None):
+        values=(total,done,remaining,len(review_queue()) if FRIENDS.exists() else len(reviews()),protected)
+        for k,v in zip(counters,values):
+            if v is not None: counters[k].set(f"{v:,}".replace(",","."))
+        bar.configure(maximum=max(1,total),value=done)
+        status.set(f"Letzter Eintrag: {last}\nNächster Nutzer: {nxt}")
     def refresh():
+        nonlocal ready
         try:
-            recover()
+            if not busy: recover()
             q,last,total,done,protected=load_queue()
-            display(total,done,len(q),last,q[0] if q else "—")
+            display(total,done,len(q),last,q[0] if q else "—",protected)
+            ready=True
         except Exception as e:
-            status.set(str(e))
-    tk.Label(root,textvariable=status,wraplength=540,justify="left").pack(pady=10)
-    bar.pack(pady=5)
-    refresh()
+            ready=False
+            status.set("Datei prüfen: "+str(e))
+            for v in counters.values(): v.set("—")
+        if not busy:
+            seconds=rest_remaining()
+            start.configure(state="normal" if ready and not seconds else "disabled")
+            retry_button.configure(state="normal" if ready and reviews() and not seconds else "disabled")
+        if rest_remaining():
+            seconds=rest_remaining(); notice.set(f"Sicherheitspause: {seconds//60:02d}:{seconds%60:02d} – auch nach Neustart aktiv.")
+    def tick():
+        refresh(); root.after(2500,tick)
+    def import_export():
+        if busy: return
+        path=filedialog.askopenfilename(parent=root,title="Snapchat Friends.html auswählen",filetypes=[("HTML","*.html *.htm")])
+        if not path: return
+        try:
+            src=Path(path); load_names(src); collect_protected(src)
+            if PENDING.exists(): raise Stop("Offenen Prüfvermerk zuerst auflösen.")
+            if FRIENDS.exists() and not messagebox.askyesno("Export ersetzen","Nur Export desselben Snapchat-Kontos importieren. Fortschritt und Schutzliste bleiben erhalten. Fortfahren?"): return
+            if FRIENDS.exists():
+                backup=BASE/"Backups"; backup.mkdir(exist_ok=True)
+                shutil.copy2(FRIENDS,backup/("friends-"+datetime.now().strftime("%Y%m%d-%H%M%S-%f")+".html"))
+            temp=FRIENDS.with_suffix(".tmp"); shutil.copyfile(src,temp); os.replace(temp,FRIENDS)
+            notice.set("Friends.html importiert."); refresh()
+        except Exception as e: messagebox.showwarning("Import",str(e))
     def correct():
         if busy: return
-        from tkinter import simpledialog
+        name=simpledialog.askstring("Entfernung nachtragen","Bereits entfernten Nutzernamen exakt eingeben.",parent=root)
+        if name and messagebox.askyesno("Bestätigen",f"{name} als bereits entfernt speichern?"):
+            try: manual(name.strip()); clean_review(); refresh()
+            except Exception as e: messagebox.showwarning("Prüfung",str(e))
+    def toggle_pause():
+        if not busy or rest_remaining(): return
+        if not control.requested.is_set():
+            control.pause(); pause_button.configure(text="Weitermachen")
+            notice.set("Pause angefordert. scrcpy unverändert lassen.")
+        else:
+            pause_button.configure(state="disabled")
+            def countdown(left):
+                if not busy: return
+                if left:
+                    notice.set(f"In {left} Sekunden weiter – scrcpy aktivieren")
+                    root.after(1000,countdown,left-1)
+                else:
+                    control.resume(); pause_button.configure(text="Pause",state="normal")
+                    notice.set("Lauf aktiv")
+            countdown(5)
+    consent=BASE/"hinweis-v37.txt"
+    def go(retry=False):
+        nonlocal busy,mode_retry
+        if busy or not ready or rest_remaining(): return
         try:
-            held=reviews()
-            name=simpledialog.askstring("Entfernung nachtragen",
-                "Bereits entfernten Nutzernamen exakt eingeben.\n"+
-                ("Zur Prüfung: "+", ".join(held[:4]) if held else "Nur lokal speichern, kein Snapchat-Klick."),parent=root)
-            if not name or not name.strip(): return
-            name=name.strip()
-            if messagebox.askyesno("Bestätigen",f"{name} wurde bereits entfernt und soll als erledigt gespeichert werden?"):
-                manual(name)
-                refresh()
-        except Exception as e:
-            messagebox.showwarning("Prüfung",str(e))
-    tk.Button(root,text="Bereits entfernt – nachtragen",command=correct).pack(pady=5)
-    tk.Label(root,text="Anzahl der zu prüfenden Nutzer (inklusive übersprungener):").pack()
-    amount=tk.StringVar(value="1")
-    tk.Entry(root,textvariable=amount,width=12).pack()
-    tk.Label(root,text="Öffne Snapchat in scrcpy. Die Lupe wird bei Bedarf gesucht.\n"
-                       "Nach Start hast du 5 Sekunden, um das Fenster zu aktivieren.\n"
-                       "Not-Aus: Maus in die linke obere Bildschirmecke bewegen.",
-             wraplength=530,justify="left").pack(pady=12)
-    def go():
-        nonlocal busy
-        if busy: return
-        try:
-            n=int(amount.get())
-            if n<1: raise ValueError()
+            n=len(review_queue()) if retry else int(amount.get())
+            if n<1: raise ValueError("Keine Nutzer oder ungültige Anzahl.")
             engine()
-        except ValueError:
-            messagebox.showerror("Anzahl","Bitte eine positive Anzahl eingeben.");return
-        except Exception as e:
-            messagebox.showerror("Voraussetzung",str(e));return
-        busy=True
-        start.configure(state="disabled",text="In 5 Sekunden starten – scrcpy aktivieren")
-        reload_button.configure(state="disabled")
+        except Exception as e: messagebox.showerror("Voraussetzung",str(e)); return
+        if not consent.exists():
+            if not messagebox.askyesno("Nutzungshinweis",legal+"\n\nHast du den Hinweis gelesen und möchtest fortfahren?",default="no"): return
+            consent.write_text("Gelesen V37\n",encoding="utf-8")
+        busy=True; mode_retry=retry
+        for b in (start,retry_button,import_button,correct_button): b.configure(state="disabled")
+        notice.set("In 5 Sekunden starten – scrcpy aktivieren")
         def execute():
-            try:
-                result=run(n,lambda *values:events.put(("update",values)))
-                events.put(("done",result))
+            try: events.put(("done",run(n,lambda *v:events.put(("update",v)),control,retry)))
             except Exception as e:
-                logging.exception("Lauf gestoppt")
-                events.put(("error",str(e)))
-        def poll():
-            nonlocal busy
-            while not events.empty():
-                kind,data=events.get_nowait()
-                if kind=="update":
-                    display(*data)
-                    continue
-                busy=False
-                start.configure(state="normal",text="Automatischen Lauf starten")
-                reload_button.configure(state="normal")
-                refresh()
-                if kind=="error": messagebox.showwarning("Sicherheitsstopp",data)
-                else: messagebox.showinfo("Fertig",data)
-                return
-            root.after(100,poll)
+                logging.exception("Lauf gestoppt"); events.put(("error",str(e)))
         def launch():
-            start.configure(text="Lauf aktiv – Mausbewegung stoppt")
+            notice.set("Lauf aktiv"); pause_button.configure(state="normal")
             threading.Thread(target=execute,daemon=True).start()
-            poll()
         root.after(5000,launch)
-    start=tk.Button(root,text="Automatischen Lauf starten",command=go)
-    start.pack(pady=10)
-    reload_button=tk.Button(root,text="Fortschritt neu laden",command=refresh)
-    reload_button.pack()
+    start=ttk.Button(buttons,text="Lauf starten",style="Accent.TButton",command=go); start.pack(side="left")
+    pause_button=ttk.Button(buttons,text="Pause",command=toggle_pause,state="disabled"); pause_button.pack(side="left",padx=8)
+    retry_button=ttk.Button(buttons,text="Nur Zur Prüfung",command=lambda:go(True)); retry_button.pack(side="left")
+    correct_button=ttk.Button(overview,text="Bereits entfernt – nachtragen",command=correct); correct_button.pack(anchor="w",pady=5)
+    def poll():
+        nonlocal busy,checking
+        while not events.empty():
+            kind,data=events.get_nowait()
+            if kind=="update": display(*data); continue
+            if kind=="license":
+                checking=False; badge.set("VIP" if lic.vip else "FREE"); license_status.set(lic.message)
+                activate_button.configure(state="normal")
+                if not lic.vip:
+                    theme_pref.set(False); theme(); (BASE/"vip-theme").unlink(missing_ok=True)
+                elif theme_pref.get(): theme(True)
+                for b in vip_buttons: b.configure(state="normal" if lic.vip else "disabled")
+                continue
+            busy=False; control.resume(); pause_button.configure(state="disabled",text="Pause")
+            import_button.configure(state="normal"); correct_button.configure(state="normal")
+            refresh()
+            notice.set("Sicherheitsstopp" if kind=="error" else "Abgeschlossen")
+            if kind=="error": messagebox.showwarning("Sicherheitsstopp",data)
+            else:
+                messagebox.showinfo("Fertig",data)
+                if not mode_retry and ready and review_queue() and messagebox.askyesno("Nachprüfung","Jetzt ausschließlich nachpruefen.txt abarbeiten?"):
+                    go(True)
+        root.after(100,poll)
+    ttk.Label(files,text="Freundesexport & Daten",font=("Segoe UI",16,"bold")).pack(anchor="w")
+    ttk.Label(files,text=str(BASE),wraplength=710).pack(anchor="w",pady=9)
+    import_button=ttk.Button(files,text="Friends.html importieren",style="Accent.TButton",command=import_export); import_button.pack(anchor="w")
+    ttk.Button(files,text="Ordner öffnen",command=lambda:os.startfile(str(BASE))).pack(anchor="w",pady=5)
+    ttk.Label(files,text="erledigt.txt – bestätigte Vorgänge\nnachpruefen.txt – unklare Vorgänge\nschutzliste.txt – zusätzliche geschützte Nutzer\nin_pruefung.txt – nur bei offenem Journal",justify="left").pack(anchor="w",pady=12)
+    update_dir=BASE/"Programm"/"Updatesystem"; update_dir.mkdir(parents=True,exist_ok=True)
+    disabled=update_dir/"updates-aus"; enabled=tk.BooleanVar(value=not disabled.exists())
+    def change_updates():
+        if enabled.get(): disabled.unlink(missing_ok=True)
+        else: disabled.touch()
+    ttk.Checkbutton(settings,text="Beim Start automatisch auf stabile GitHub-Releases prüfen und installieren",variable=enabled,command=change_updates).pack(anchor="w",pady=8)
+    ttk.Button(settings,text="GitHub Releases öffnen",command=lambda:webbrowser.open("https://github.com/MaxS7301/snapchat_cleaner/releases")).pack(anchor="w")
+    ttk.Label(settings,text="Mindestabstand: 15 Sekunden pro Nutzer.\nSicherheitspause: 15 Minuten nach 60 Minuten.",wraplength=680).pack(anchor="w",pady=14)
+    ttk.Label(settings,text=legal,wraplength=680,justify="left").pack(anchor="w",pady=5)
+    license_status=tk.StringVar(value=lic.message)
+    ttk.Label(vip,text="VIP-Lizenz",font=("Segoe UI",16,"bold")).pack(anchor="w")
+    ttk.Label(vip,textvariable=license_status,wraplength=680).pack(anchor="w",pady=8)
+    key=tk.StringVar(); ttk.Entry(vip,textvariable=key,show="•",width=58).pack(anchor="w")
+    def check_license(new=None):
+        nonlocal checking
+        if checking: return
+        checking=True; activate_button.configure(state="disabled")
+        def worker():
+            try: lic.update(new)
+            except Exception as e:
+                lic.vip=False; lic.message="FREE – Lizenzprüfung fehlgeschlagen: "+str(e)
+            events.put(("license",None))
+        threading.Thread(target=worker,daemon=True).start()
+    def activate():
+        val=key.get().strip().upper(); key.set("")
+        if not re.fullmatch(r"SNAP-VIP-[A-F0-9]{64}",val): messagebox.showerror("VIP","Ungültiges Lizenzformat."); return
+        check_license(val)
+    activate_button=ttk.Button(vip,text="Lizenz aktivieren",command=activate,style="Accent.TButton"); activate_button.pack(anchor="w",pady=6)
+    theme_pref=tk.BooleanVar(value=(BASE/"vip-theme").exists())
+    def change_theme():
+        if not lic.vip: theme_pref.set(False); return
+        if theme_pref.get(): (BASE/"vip-theme").touch()
+        else: (BASE/"vip-theme").unlink(missing_ok=True)
+        theme(theme_pref.get())
+    theme_button=ttk.Checkbutton(vip,text="VIP-Theme Türkis",variable=theme_pref,command=change_theme)
+    theme_button.pack(anchor="w",pady=5)
+    def backup_files():
+        if not lic.vip or busy: return
+        dest=BASE/"Backups"/datetime.now().strftime("%Y%m%d-%H%M%S-%f"); dest.mkdir(parents=True)
+        for path in (FRIENDS,DONE,REVIEW,BASE/"schutzliste.txt"):
+            if path.exists(): shutil.copy2(path,dest/path.name)
+        messagebox.showinfo("Backup",str(dest))
+    def csv_export():
+        if not lic.vip: return
+        path=filedialog.asksaveasfilename(defaultextension=".csv",filetypes=[("CSV","*.csv")])
+        if path:
+            def safe(s): return "'"+s if s.startswith(("=","+","-","@")) else s
+            with open(path,"w",newline="",encoding="utf-8-sig") as f:
+                out=csv.writer(f,delimiter=";"); out.writerow(["Status","Nutzername"])
+                for state,values in (("Bearbeitet",load_done(DONE)),("Zur Prüfung",reviews())):
+                    for n in values: out.writerow([state,safe(n)])
+            messagebox.showinfo("Export","CSV gespeichert.")
+    b1=ttk.Button(vip,text="Daten sichern",command=backup_files); b1.pack(anchor="w",pady=5)
+    b2=ttk.Button(vip,text="CSV / Excel exportieren",command=csv_export); b2.pack(anchor="w",pady=5)
+    vip_buttons=[theme_button,b1,b2]
+    for b in vip_buttons: b.configure(state="disabled")
+    def periodic_license(): check_license(); root.after(300000,periodic_license)
+    ttk.Label(help_tab,text="Friends.html erhalten",font=("Segoe UI",16,"bold")).pack(anchor="w")
+    ttk.Label(help_tab,text="PC: accounts.snapchat.com öffnen, anmelden, Meine Daten auswählen, Freundesdaten anfordern und das ZIP nach Erhalt entpacken.\n\nAndroid: Snapchat > Profil > Einstellungen > Meine Daten; ggf. im Browser anmelden. Datenexport anfordern und nach Erhalt herunterladen.\n\nDie Menübezeichnungen können je nach App-Version abweichen. Friends.html aus dem HTML-Ordner importieren.\n\nAndroid per USB verbinden, USB-Debugging erlauben, Snapchat in scrcpy öffnen.",wraplength=680,justify="left").pack(anchor="w",pady=10)
+    ttk.Button(help_tab,text="Snapchat-Datenportal öffnen",command=lambda:webbrowser.open("https://accounts.snapchat.com/")).pack(anchor="w")
+    def open_scrcpy():
+        try:
+            subprocess.Popen([os.environ["SC_MIRROR"]],creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
+        except Exception as e: messagebox.showwarning("scrcpy",str(e))
+    ttk.Button(help_tab,text="scrcpy öffnen",command=open_scrcpy).pack(anchor="w",pady=7)
+    def close():
+        if busy: root.bell(); return
+        root.destroy()
+    root.protocol("WM_DELETE_WINDOW",close)
+    refresh(); tick(); poll(); periodic_license()
+    marker=os.environ.get("SC_READY_FILE")
+    if marker:
+        Path(marker).touch()
+        previous=Path(os.environ.get("SC_PREVIOUS_EXE",""))
+        if previous.parent.resolve()==BASE.resolve() and re.fullmatch(r"SnapCleanerV[0-9]+\.exe",previous.name) and previous.name!=Path(os.environ["SNAP_CLEANER_EXE"]).name:
+            def cleanup():
+                for _ in range(120):
+                    try: previous.unlink(missing_ok=True); return
+                    except OSError: time.sleep(2)
+            threading.Thread(target=cleanup,daemon=True).start()
     root.mainloop()
 
 def main():
@@ -1089,6 +1416,12 @@ def main():
         q,last,total,done,protected=load_queue()
         print(f"Gesamt {total}, verarbeitet {done}, offen {len(q)}, letzter {last}, nächster {q[0] if q else '—'}")
     else:
+        if os.name=="nt":
+            import ctypes
+            from ctypes import wintypes
+            ctypes.windll.kernel32.CreateMutexW.restype=wintypes.HANDLE
+            mutex=ctypes.windll.kernel32.CreateMutexW(None,False,"Local\\SnapCleanerV37")
+            if not mutex or ctypes.windll.kernel32.GetLastError()==183: raise Stop("Snap Cleaner läuft bereits.")
         gui()
 
 if __name__=="__main__":
@@ -1097,6 +1430,6 @@ if __name__=="__main__":
         logging.exception("Start fehlgeschlagen")
         try:
             from tkinter import messagebox
-            messagebox.showerror("Snap Cleaner V36",str(e))
+            messagebox.showerror("Snap Cleaner V37",str(e))
         except Exception: print(str(e),file=sys.stderr)
         sys.exit(1)

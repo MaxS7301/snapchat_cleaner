@@ -21,7 +21,7 @@ void entry(void){
  if(!n||n>32600)ExitProcess(3);
  const W *suffix=L"\\WindowsPowerShell\\v1.0\\powershell.exe";
  while(*suffix) app[n++]=*suffix++;
- if(!CreateProcessW(app,command,0,0,0,0,0,0,&si,&pi))ExitProcess(4);
+ if(!CreateProcessW(app,command,0,0,0,0x08000000,0,0,&si,&pi))ExitProcess(4);
  WaitForSingleObject(pi.proc,0xffffffff);
  GetExitCodeProcess(pi.proc,&status);ExitProcess(status);
 }
