@@ -1,0 +1,13 @@
+friends.html
+*.txt
+*.log
+*.webp
+*.png
+*.jpg
+*.csv
+*.zip
+__pycache__/
+src/base.exe
+src/main.o
+src/command.h
+src/payload
