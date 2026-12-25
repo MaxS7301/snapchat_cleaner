@@ -26,11 +26,11 @@ try {
   $desktop=[Environment]::GetFolderPath('DesktopDirectory')
   if (!$desktop) {throw 'Windows-Desktop nicht gefunden.'}
   $base=Join-Path $desktop 'Snap Cleaner'
-  $homeDir=Join-Path $base 'Programm\V35'
+  $homeDir=Join-Path $base 'Programm\V36'
   [IO.Directory]::CreateDirectory($homeDir) | Out-Null
   $env:SC_SOURCE=$sourceDir
   $env:SC_DATA=$base
-  $installed=Join-Path $base 'SnapCleanerV35.exe'
+  $installed=Join-Path $base 'SnapCleanerV36.exe'
   if ($installed -ne $env:SNAP_CLEANER_EXE) {
     if (!(Test-Path -LiteralPath $installed)) {
       [IO.File]::Copy($env:SNAP_CLEANER_EXE,$installed,$false)
@@ -40,7 +40,7 @@ try {
   }
   Write-Host ('Installationsordner: '+$base)
   Set-Location -LiteralPath $homeDir
-  Write-Host 'Snap Cleaner V35 - Windows x64'
+  Write-Host 'Snap Cleaner V36 - Windows x64'
   Write-Host 'Fehlende Komponenten werden installiert: PowerShell 7, scrcpy, ADB, Tesseract OCR, Python 3.12 und lokale Python-Pakete.'
   $pw=EnsureApp 'pwsh.exe' 'Microsoft.PowerShell' @((Join-Path $env:ProgramFiles 'PowerShell\7\pwsh.exe'))
   & $pw -NoProfile -NonInteractive -Command 'if ($PSVersionTable.PSVersion.Major -lt 7) {exit 1}'
@@ -76,7 +76,7 @@ try {
   $data=New-Object byte[] APP_SIZE
   [Array]::Copy($bytes,$bytes.Length-$data.Length,$data,0,$data.Length)
   [IO.File]::WriteAllBytes($app,$data)
-  if (!(Get-Process scrcpy -ErrorAction SilentlyContinue)) {Start-Process -FilePath $mirror -WorkingDirectory (Split-Path $mirror)}
+  $env:SC_MIRROR=$mirror
   $updater=Join-Path $homeDir 'updater.py'
   $scriptData=New-Object byte[] UP_SIZE
   [Array]::Copy($bytes,$bytes.Length-$data.Length-$scriptData.Length,$scriptData,0,$scriptData.Length)

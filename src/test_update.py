@@ -10,22 +10,22 @@ with TemporaryDirectory() as d:
         data=b'MZ'+bytes(58)+(64).to_bytes(4,'little')+b'PE\0\0d\x86'+f'# SnapCleaner-x64 V{v}\n'.encode()
         (f/f'SnapCleanerV{v}.exe').write_bytes(data)
         (f/'latest.json').write_text(json.dumps(dict(product='SnapCleaner-x64',version=v,sha256=hashlib.sha256(data).hexdigest())))
-    fixture(35)
-    assert select(root)[0] is None
     fixture(36)
+    assert select(root)[0] is None
+    fixture(37)
     new,msg=select(root)
     assert new.is_file() and 'installiert' in msg
     assert select(root)[0]==new
-    fixture(34)
+    fixture(35)
     assert select(root)[0]==new
-    fixture(37)
-    (f/'SnapCleanerV37.exe').write_bytes(b'corrupt')
+    fixture(38)
+    (f/'SnapCleanerV38.exe').write_bytes(b'corrupt')
     p,msg=select(root)
     assert p==new and 'SHA-256' in msg
     (root/'quelle.txt').write_text('https://example.invalid/snap')
     def offline(*a): raise TimeoutError('offline')
     assert select(root,offline)[0]==new
-    fixture(38)
+    fixture(39)
     def online(folder,url,name,limit):
         assert source(url)=='https://example.invalid/snap/'
         return (folder/name).read_bytes()
@@ -63,3 +63,17 @@ with TemporaryDirectory() as d,patch.dict(os.environ,LOCALAPPDATA=d):
     prepare(dst,dst)
     assert (dst/'erledigt.txt').read_bytes()==b''
 print('Migration OK')
+with patch.dict(os.environ,SC_MIRROR='scrcpy.exe'),patch('time.sleep'),patch('subprocess.Popen') as popen:
+    with patch('updater.mirror_window',return_value=True):
+        assert open_mirror()
+        popen.assert_not_called()
+    with patch('updater.mirror_window',side_effect=[False,True]):
+        assert open_mirror()
+        popen.assert_called_once()
+    with patch('updater.mirror_window',return_value=False):
+        popen.return_value.poll.return_value=1
+        assert not open_mirror()
+with patch('updater.open_mirror',side_effect=[False,True]),patch('tkinter.messagebox.askretrycancel',return_value=True) as retry:
+    start_mirror()
+    retry.assert_called_once()
+print('scrcpy OK')

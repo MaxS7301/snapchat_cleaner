@@ -4,7 +4,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from urllib.request import build_opener, HTTPRedirectHandler, Request
 
-VERSION = 35
+VERSION = 36
 LIMIT = 16*1024*1024
 
 class Direct(HTTPRedirectHandler):
@@ -123,6 +123,47 @@ def prepare(base,src):
                     return
     if not safe.exists(): copy_missing(pick('schutzliste.txt'),safe)
 
+def mirror_window():
+    import ctypes
+    from ctypes import wintypes
+    ps=Path(os.environ['SystemRoot'])/'System32'/'WindowsPowerShell'/'v1.0'/'powershell.exe'
+    command="Get-Process -Name scrcpy -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } | ForEach-Object { $_.MainWindowHandle.ToInt64() }; exit 0"
+    out=subprocess.check_output([str(ps),'-NoProfile','-NonInteractive','-Command',command],
+                                creationflags=subprocess.CREATE_NO_WINDOW,timeout=10)
+    user=ctypes.windll.user32
+    for line in out.splitlines():
+        if not line.strip().isdigit(): continue
+        hwnd=wintypes.HWND(int(line))
+        if not user.IsWindowVisible(hwnd): continue
+        if user.IsIconic(hwnd): user.ShowWindowAsync(hwnd,9)
+        user.SetForegroundWindow(hwnd)
+        return True
+    return False
+
+def open_mirror():
+    import time
+    if mirror_window(): return True
+    exe=Path(os.environ['SC_MIRROR'])
+    child=subprocess.Popen([str(exe)],cwd=str(exe.parent))
+    end=time.monotonic()+15
+    while time.monotonic()<end:
+        time.sleep(.5)
+        if mirror_window(): return True
+        if child.poll() is not None: break
+    return False
+
+def start_mirror():
+    from tkinter import messagebox
+    while True:
+        try:
+            if open_mirror(): return
+            reason='Kein scrcpy-Fenster gefunden.'
+        except (OSError,subprocess.SubprocessError) as error:
+            reason=str(error)
+        if not messagebox.askretrycancel('Snap Cleaner – scrcpy',reason+'\nBitte ein Android-Gerät verbinden, entsperren und USB-Debugging auf dem Gerät erlauben. Danach erneut versuchen.'):
+            raise SystemExit(0)
+
+
 def launch():
     launcher=Path(os.environ['SNAP_CLEANER_EXE'])
     base=Path(os.environ['SC_DATA'])
@@ -140,6 +181,7 @@ def launch():
                 if code==0: return
             except OSError: pass
             os.environ['SC_STATUS']='Update konnte nicht starten. Eingebettete Version aktiv.'
+    start_mirror()
     prepare(base,Path(os.environ['SC_SOURCE']))
     import runpy
     runpy.run_path(str(Path(__file__).with_name('snap_cleaner.py')),run_name='__main__')

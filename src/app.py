@@ -1,4 +1,4 @@
-"""Snap Cleaner V35 – lokal, mit eindeutiger OCR-Prüfung und Sicherheitsstopp."""
+"""Snap Cleaner V36 – lokal, mit eindeutiger OCR-Prüfung und Sicherheitsstopp."""
 import argparse
 import base64
 import csv
@@ -962,7 +962,7 @@ def gui():
     import tkinter as tk
     from tkinter import messagebox
     root=tk.Tk()
-    root.title("Snap Cleaner V35")
+    root.title("Snap Cleaner V36")
     import threading, queue as messaging
     from tkinter import ttk
     events=messaging.Queue()
@@ -974,7 +974,7 @@ def gui():
             return
         root.destroy()
     root.protocol("WM_DELETE_WINDOW",close)
-    tk.Label(root,text="Snap Cleaner V35",font=("Segoe UI",18,"bold")).pack(pady=12)
+    tk.Label(root,text="Snap Cleaner V36",font=("Segoe UI",18,"bold")).pack(pady=12)
     tk.Label(root,text=os.getenv("SC_STATUS",""),wraplength=550).pack()
     def configure_updates():
         from tkinter import simpledialog
@@ -1097,6 +1097,6 @@ if __name__=="__main__":
         logging.exception("Start fehlgeschlagen")
         try:
             from tkinter import messagebox
-            messagebox.showerror("Snap Cleaner V35",str(e))
+            messagebox.showerror("Snap Cleaner V36",str(e))
         except Exception: print(str(e),file=sys.stderr)
         sys.exit(1)
