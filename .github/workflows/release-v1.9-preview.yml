@@ -1,0 +1,26 @@
+name: Publish public V1.9 preview
+on:
+  push:
+    branches:
+      - release-v1.9-preview
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify public executable and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import hashlib, json
+          from pathlib import Path
+          m=json.loads(Path('latest.json').read_text())
+          b=Path('SnapCleanerV1.9.exe').read_bytes()
+          assert m['product']=='SnapCleaner-x64' and m['version']=='1.9' and m['generation']==2
+          assert hashlib.sha256(b).hexdigest()==m['sha256']
+          assert b.endswith(b'# SnapCleaner-x64 V1.9\n')
+          PY
+          gh release create v1.9 SnapCleanerV1.9.exe latest.json --target "$GITHUB_SHA" --prerelease --title "Snap Cleaner V1.9 – Testversion" --notes "Öffentliche Windows-x64-Testversion. Verbesserte OCR-Prüfung bei 1/l/I im Bestätigungsdialog, höher aufgelöste Android-Prüfung und stabile Menüführung. Automatisierte Tests erfolgreich; Live-Test auf Windows/Android noch ausstehend. Die Admin-Version ist nicht Teil dieses Releases."

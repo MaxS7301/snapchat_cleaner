@@ -1,1 +1,6 @@
-{"product": "SnapCleaner-x64", "version": 36, "sha256": "f691393e02717e85084a896c2075be534354a2090a79d70fd0cff7e57c9153b9"}
+{
+  "product": "SnapCleaner-x64",
+  "generation": 2,
+  "version": "1.9",
+  "sha256": "2b0f609f6b1fcd8a525875384f5088b1dbee8d9d8adf38e2d409c45d6784978f"
+}
